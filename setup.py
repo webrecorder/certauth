@@ -2,21 +2,6 @@
 # vim: set sw=4 et:
 
 from setuptools import setup, find_packages
-from setuptools.command.test import test as TestCommand
-
-class PyTest(TestCommand):
-    def finalize_options(self):
-        TestCommand.finalize_options(self)
-        # should work with setuptools <18, 18 18.5
-        self.test_suite = ' '
-
-    def run_tests(self):
-        import pytest
-        import sys
-        import os
-        cmdline = '--cov certauth -v test/'
-        errcode = pytest.main(cmdline.split(' '))
-        sys.exit(errcode)
 
 setup(
     name='certauth',
@@ -40,12 +25,6 @@ setup(
         [console_scripts]
         certauth = certauth.certauth:main
     """,
-    cmdclass={'test': PyTest},
-    test_suite='',
-    tests_require=[
-        'pytest',
-        'pytest-cov',
-    ],
     classifiers=[
         'Development Status :: 5 - Production/Stable',
         'Environment :: Web Environment',
