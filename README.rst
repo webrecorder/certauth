@@ -1,10 +1,8 @@
 Certificate Authority Certificate Maker Tools
 =============================================
 
-.. image:: https://travis-ci.org/ikreymer/certauth.svg?branch=master
-    :target: https://travis-ci.org/ikreymer/certauth
-.. image:: https://coveralls.io/repos/ikreymer/certauth/badge.svg?branch=master
-    :target: https://coveralls.io/r/ikreymer/certauth?branch=master
+.. image:: https://github.com/ikreymer/certauth/actions/workflows/ci.yml/badge.svg?branch=master
+    :target: https://github.com/ikreymer/certauth/actions/workflows/ci.yml
 
 This package provides a small library, built on top of ``pyOpenSSL``, which allows for creating a custom certificate authority certificate,
 and genereating on-demand dynamic host certs using that CA certificate.
