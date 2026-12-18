@@ -254,7 +254,7 @@ def test_create_root_subdir():
 def test_custom_not_before_not_after():
     ca = CertificateAuthority('Test Custom CA', TEST_CA_ROOT,
                               cert_not_before=-60 * 60,
-                              cert_not_after=60 * 60 * 24 * 3)
+                              ca_cert_not_after=60 * 60 * 24 * 3)
 
     # check PKCS12
     buff_pk12 = ca.get_root_PKCS12()
@@ -306,6 +306,69 @@ def test_host_cert_authority_key_id():
 
     assert not aki.critical
     assert aki.value.key_identifier == ski.value.digest
+
+
+def lifetime_days(cert):
+    cert = cert.to_cryptography()
+    return (cert.not_valid_after_utc - cert.not_valid_before_utc).days
+
+
+def test_host_cert_lifetime_default():
+    ca = CertificateAuthority('Test CA', {}, 10)
+    cert, key = ca.load_cert('example.com')
+
+    # host certs must stay under Apple's 825 day limit, root lasts 10 years
+    assert lifetime_days(cert) == 365
+    assert lifetime_days(ca.ca_cert) == 10 * 365
+
+
+def test_custom_host_cert_lifetime():
+    ca = CertificateAuthority('Test CA', {}, 10, cert_not_after=30 * 24 * 60 * 60)
+    cert, key = ca.load_cert('example.com')
+    assert lifetime_days(cert) == 30
+
+
+def test_host_cert_server_auth_eku():
+    ca = CertificateAuthority('Test CA', {}, 10)
+    cert, key = ca.load_cert('example.com')
+
+    eku = cert.to_cryptography().extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+    assert list(eku.value) == [x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]
+
+    # root cert is not a server cert
+    with pytest.raises(x509.ExtensionNotFound):
+        ca.ca_cert.to_cryptography().extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+
+
+def test_expired_cached_host_cert_regenerated():
+    root_cache = {}
+    cert_cache = LRUCache(max_size=10)
+
+    old_ca = CertificateAuthority('Test CA', root_cache, cert_cache,
+                                  cert_not_before=-60 * 60,
+                                  cert_not_after=-60)
+    expired, _ = old_ca.load_cert('example.com')
+    assert expired.has_expired()
+
+    ca = CertificateAuthority('Test CA', root_cache, cert_cache)
+    cert, _ = ca.load_cert('example.com')
+    assert not cert.has_expired()
+    assert cert.get_serial_number() != expired.get_serial_number()
+
+
+def test_long_lived_cached_host_cert_regenerated():
+    root_cache = {}
+    cert_cache = LRUCache(max_size=10)
+
+    # host cert created by an older certauth with a 3 year lifetime
+    old_ca = CertificateAuthority('Test CA', root_cache, cert_cache,
+                                  cert_not_after=3 * 365 * 24 * 60 * 60)
+    old_cert, _ = old_ca.load_cert('example.com')
+    assert lifetime_days(old_cert) == 3 * 365
+
+    ca = CertificateAuthority('Test CA', root_cache, cert_cache)
+    cert, _ = ca.load_cert('example.com')
+    assert lifetime_days(cert) == 365
 
 
 def test_ca_lru_cache():

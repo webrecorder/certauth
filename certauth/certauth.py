@@ -7,7 +7,7 @@ from OpenSSL import crypto
 from OpenSSL.SSL import FILETYPE_PEM
 
 from cryptography import x509
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
@@ -24,10 +24,13 @@ from collections import OrderedDict
 import threading
 
 # =================================================================
-# Valid for 3 years from now
-# Max validity is 39 months:
-# https://casecurity.org/2015/02/19/ssl-certificate-validity-periods-limited-to-39-months-starting-in-april/
-CERT_NOT_AFTER = 3 * 365 * 24 * 60 * 60
+# Host certs are valid for 1 year from now. Apple platforms reject TLS
+# server certs valid for more than 825 days, even under a user-trusted root:
+# https://support.apple.com/en-us/103769
+CERT_NOT_AFTER = 365 * 24 * 60 * 60
+
+# Root CA certs are valid for 10 years from now
+CA_CERT_NOT_AFTER = 10 * 365 * 24 * 60 * 60
 
 CERTS_DIR = './ca/certs/'
 
@@ -55,7 +58,8 @@ class CertificateAuthority(object):
                  cert_cache=None,
                  cert_not_before=0,
                  cert_not_after=CERT_NOT_AFTER,
-                 overwrite=False):
+                 overwrite=False,
+                 ca_cert_not_after=CA_CERT_NOT_AFTER):
 
         if isinstance(ca_file_cache, str):
             self.ca_file_cache = RootCACache(ca_file_cache)
@@ -75,6 +79,7 @@ class CertificateAuthority(object):
 
         self.cert_not_before = cert_not_before
         self.cert_not_after = cert_not_after
+        self.ca_cert_not_after = ca_cert_not_after
 
         res = self.load_root_ca_cert(overwrite=overwrite)
         self.ca_cert, self.ca_key = res
@@ -154,8 +159,12 @@ class CertificateAuthority(object):
         if cert_str:
             cert, key = self.read_pem(BytesIO(cert_str))
 
-        else:
-            # if not cached, generate new root or host cert
+            # regenerate if expired or created with a longer lifetime
+            if self._needs_renewal(cert):
+                cert_str = None
+
+        if not cert_str:
+            # if not cached, generate new host cert
             cert, key = self.generate_host_cert(host,
                                                 self.ca_cert,
                                                 self.ca_key,
@@ -181,6 +190,16 @@ class CertificateAuthority(object):
                 cache_key = self.cert_cache.key_for_host(host)
 
             return cert, key, cache_key
+
+    def _needs_renewal(self, cert):
+        cert = cert.to_cryptography()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if cert.not_valid_after_utc <= now:
+            return True
+
+        lifetime = cert.not_valid_after_utc - cert.not_valid_before_utc
+        max_lifetime = datetime.timedelta(seconds=self.cert_not_after - self.cert_not_before)
+        return lifetime > max_lifetime
 
     def cert_for_host(self, host, overwrite=False,
                                   wildcard=False,
@@ -216,7 +235,7 @@ class CertificateAuthority(object):
     def get_root_pem_filename(self):
         return self.ca_file_cache.ca_file
 
-    def _make_cert(self, certname, key, issuer=None):
+    def _make_cert(self, certname, key, not_after, issuer=None):
         now = datetime.datetime.now(datetime.timezone.utc)
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, certname)])
         return (x509.CertificateBuilder()
@@ -225,14 +244,14 @@ class CertificateAuthority(object):
                 .issuer_name(issuer or subject)
                 .public_key(key.public_key())
                 .not_valid_before(now + datetime.timedelta(seconds=self.cert_not_before))
-                .not_valid_after(now + datetime.timedelta(seconds=self.cert_not_after)))
+                .not_valid_after(now + datetime.timedelta(seconds=not_after)))
 
     def generate_ca_root(self, ca_name, hash_func=DEF_HASH_FUNC):
         # Generate key
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
         # Generate cert
-        cert = (self._make_cert(ca_name, key)
+        cert = (self._make_cert(ca_name, key, self.ca_cert_not_after)
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
             .add_extension(x509.KeyUsage(False, False, False, False, False,
                                          key_cert_sign=True, crl_sign=True,
@@ -268,8 +287,11 @@ class CertificateAuthority(object):
         root_key = root_key.to_cryptography_key()
 
         # Generate Cert
-        cert = (self._make_cert(host, key, root_cert.to_cryptography().subject)
+        cert = (self._make_cert(host, key, self.cert_not_after,
+                                root_cert.to_cryptography().subject)
             .add_extension(x509.SubjectAlternativeName(all_hosts), critical=False)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                           critical=False)
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(root_key.public_key()),
                            critical=False)
             .sign(root_key, getattr(hashes, hash_func.upper())()))
