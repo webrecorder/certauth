@@ -17,7 +17,8 @@ setup(
         'certauth',
         ],
     install_requires=[
-        'pyopenssl<23.3',
+        'pyopenssl>=17.1.0',
+        'cryptography',
         'tldextract',
         ],
     zip_safe=True,
