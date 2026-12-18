@@ -1,0 +1,33 @@
+name: Generate Draft Release
+
+on:
+  push:
+    branches:
+      - master
+      - "*-release"
+
+jobs:
+  draft_release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v7
+
+      - name: Get Version
+        run: |
+          echo "version=$(grep -o "version='[^']*'" setup.py | cut -d"'" -f2)" >> "$GITHUB_ENV"
+
+      - name: Create Draft Release
+        uses: ncipollo/release-action@v1
+        with:
+          allowUpdates: true
+          draft: true
+          generateReleaseNotes: true
+          name: certauth ${{ env.version }}
+          skipIfReleaseExists: true
+          commit: ${{ github.ref_name }}
+          tag: v${{ env.version }}
+          updateOnlyUnreleased: true
