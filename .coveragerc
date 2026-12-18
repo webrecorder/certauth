@@ -1,5 +1,5 @@
 [run]
-source = codecov
+source = certauth
 branch = True
 omit =
     */test/*
